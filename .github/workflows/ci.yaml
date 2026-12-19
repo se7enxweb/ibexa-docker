@@ -11,7 +11,7 @@ on:
 
 jobs:
     build-and-publish:
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         permissions:
           contents: read
           packages: write
@@ -19,49 +19,53 @@ jobs:
             fail-fast: false
             matrix:
                 php:
-                    - "7.4"
-                    - "8.0"
-                    - "8.3"
-                node:
-                    - "18"
+                    - "8.4"
                 product-version:
                     - "~4.6.x-dev"
+                node:
+                    - "22"
                 include:
-                    - php: "7.3"
-                      product-version: "~3.3.x-dev"
-                      node: "14"
                     - php: "7.4"
-                      product-version: "~3.3.x-dev"
-                      node: "16"
-                    - php: "8.3"
-                      product-version: "~3.3.x-dev"
-                      node: "18"
+                      product-version: "~4.6.x-dev"
+                      node: "20"
                     - php: "8.0"
                       product-version: "~4.6.x-dev"
                       node: "20"
                     - php: "8.3"
-                      product-version: "~4.6.x-dev"
-                      node: "22"
-                    - php: "8.3"
                       product-version: "~5.0.x-dev"
-                      node: "22"
+                      node: "24"
+                    - php: "8.4"
+                      product-version: "~5.0.x-dev"
+                      node: "24"
 
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
+            # The image is built everywhere. Testing needs Ibexa's GitHub App token and
+            # publishing goes to Ibexa's registry, so those steps run only upstream.
             - name: Build image
               run: bin/ci/build.sh ${{ matrix.php }} ${{ matrix.node }}
+            - name: Generate token
+              id: generate_token
+              if: github.repository_owner == 'ibexa'
+              uses: actions/create-github-app-token@v3
+              with:
+                client-id: ${{ secrets.AUTOMATION_CLIENT_ID }}
+                private-key: ${{ secrets.AUTOMATION_CLIENT_SECRET }}
             - name: Test image
+              if: github.repository_owner == 'ibexa'
               run: bin/ci/test.sh
               continue-on-error: ${{ inputs.force != '' }}
               env:
                 TEST_CMD: "vendor/bin/behat -v --profile=browser --suite=admin-ui --tags=@richtext --config=behat_ibexa_oss.yaml"
                 PRODUCT_VERSION: ${{ matrix.product-version }}
+                COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ steps.generate_token.outputs.token }}"}}'
             - name: Log in to the Container registry
-              uses: docker/login-action@v3
+              if: github.repository_owner == 'ibexa'
+              uses: docker/login-action@v4
               with:
                 registry: ghcr.io
                 username: ${{ github.actor }}
                 password: ${{ secrets.GITHUB_TOKEN }}
             - name: Push image
-              if: github.event_name == 'workflow_dispatch'
+              if: github.repository_owner == 'ibexa' && github.event_name == 'workflow_dispatch'
               run: bin/ci/push.sh ghcr.io/ibexa/docker/php
